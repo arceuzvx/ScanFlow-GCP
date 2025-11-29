@@ -2,6 +2,9 @@ import argparse
 import json
 import os
 import subprocess
+import logging
+
+logging.basicConfig(level=logging.INFO)
 from google.cloud import pubsub_v1
 from utils import download_file, upload_file, set_metadata
 from clamav_updater import update_clamav_db
@@ -11,18 +14,20 @@ CLEAN_BUCKET = os.getenv("CLEAN_BUCKET")
 INFECTED_TOPIC = os.getenv("INFECTED_TOPIC")
 
 def scan_with_clamav(file_path):
-    print(f"Scanning file: {file_path}")
+    logging.info(f"Scanning file: {file_path}")
+    # Use clamdscan to connect to the daemon
     result = subprocess.run(
-        ["clamscan", file_path],
+        ["clamdscan", "--fdpass", file_path],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True
     )
 
     output = result.stdout
-    print(output)
+    logging.info(output)
 
-    if "OK" in output:
+    # clamdscan returns 0 for clean, 1 for infected
+    if result.returncode == 0:
         return "CLEAN"
     else:
         return "INFECTED"
@@ -34,14 +39,14 @@ def notify_infected(filename, reason):
     )
     payload = json.dumps({"file": filename, "reason": reason})
     publisher.publish(topic_path, payload.encode("utf-8"))
-    print("Infected file notification sent.")
+    logging.info("Infected file notification sent.")
 
 def handle_scan(event):
     data = json.loads(event["message"]["data"].decode("utf-8"))
     bucket = data["bucket"]
     name = data["name"]
 
-    print(f"Processing file: gs://{bucket}/{name}")
+    logging.info(f"Processing file: gs://{bucket}/{name}")
 
     local = f"/tmp/{name.split('/')[-1]}"
     download_file(bucket, name, local)
@@ -51,10 +56,10 @@ def handle_scan(event):
 
     if status == "CLEAN":
         upload_file(CLEAN_BUCKET, local, name)
-        print("File is clean. Uploaded to clean bucket.")
+        logging.info("File is clean. Uploaded to clean bucket.")
     else:
         notify_infected(name, "Virus detected")
-        print("File is infected. Notification sent.")
+        logging.info("File is infected. Notification sent.")
 
 def main():
     parser = argparse.ArgumentParser()
